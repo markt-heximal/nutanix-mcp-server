@@ -4,6 +4,7 @@ These tools connect directly to individual Prism Element CVMs,
 which are discovered via Prism Central's cluster list.
 """
 
+import re
 from typing import Any
 
 from nutanix_mcp.client import NutanixAPIError, NutanixClient
@@ -955,6 +956,19 @@ async def handle_pe_list_disks(client: NutanixClient, arguments: dict[str, Any])
     }
 
 
+def _render_alert_text(text: Any, alert: dict[str, Any]) -> Any:
+    """Fill known Prism v2 alert context placeholders in a single pass."""
+    if not isinstance(text, str):
+        return text
+    types = alert.get("context_types")
+    values = alert.get("context_values")
+    if not isinstance(types, list) or not isinstance(values, list):
+        return text
+    context = {key: "" if value is None else str(value)
+               for key, value in zip(types, values) if isinstance(key, str)}
+    return re.sub(r"\{([^{}]+)\}", lambda match: context.get(match.group(1), match.group(0)), text)
+
+
 async def handle_pe_list_alerts(client: NutanixClient, arguments: dict[str, Any]) -> dict[str, Any]:
     """List alerts from Prism Element v2 API."""
     pe_host = arguments["pe_host"]
@@ -973,9 +987,9 @@ async def handle_pe_list_alerts(client: NutanixClient, arguments: dict[str, Any]
         "alerts": [
             {
                 "id": a.get("id"),
-                "alertTitle": a.get("alert_title"),
+                "alertTitle": _render_alert_text(a.get("alert_title"), a),
                 "severity": a.get("severity"),
-                "message": a.get("message"),
+                "message": _render_alert_text(a.get("message"), a),
                 "resolved": a.get("resolved"),
                 "createdTimeStamp": a.get("created_time_stamp_in_usecs"),
                 "affectedEntities": a.get("affected_entities", []),

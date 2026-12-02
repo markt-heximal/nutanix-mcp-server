@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from nutanix_mcp.client import NutanixClient
-from nutanix_mcp.tools.prism_element import _container_erasure_coded
+from nutanix_mcp.tools.prism_element import _container_erasure_coded, _render_alert_text
 
 # ─── Available report sections ────────────────────────────────────────────────
 
@@ -510,9 +510,9 @@ async def _collect_alerts(client: NutanixClient, pe_host: str) -> dict[str, Any]
         "bySeverity": severity_counts,
         "recent": [
             {
-                "title": a.get("alert_title") or "",
+                "title": _render_alert_text(a.get("alert_title") or "", a),
                 "severity": _strip_k_prefix(a.get("severity") or ""),
-                "message": (a.get("message") or "")[:120],
+                "message": _render_alert_text(a.get("message") or "", a)[:120],
             }
             for a in entities[:10]
         ],
