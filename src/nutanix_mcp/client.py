@@ -9,6 +9,9 @@ import httpx
 from nutanix_mcp.config import PECredentialError, Settings
 from nutanix_mcp.sdk_client import NutanixSDKClient
 
+# Prism Element v2 reports some unknown ids as HTTP 500 with this wording.
+_PRISM_NOT_FOUND = re.compile(r"\bis not found\b", re.IGNORECASE)
+
 
 class NutanixAPIError(Exception):
     """Base exception for Nutanix API errors."""
@@ -599,10 +602,13 @@ class NutanixClient:
                 status_code=status,
                 details=None,
             )
-        elif status == 404:
+        elif status == 404 or (status == 500 and _PRISM_NOT_FOUND.search(message)):
+            # Prism Element v2 answers an unknown id (e.g. tasks/<uuid>) with
+            # HTTP 500 and "Task with id … is not found". Treat that one
+            # message as a 404 so callers can stop instead of retrying.
             raise NotFoundError(
                 "Resource not found",
-                status_code=status,
+                status_code=404,
                 details=None,
             )
         elif status in (400, 422):
