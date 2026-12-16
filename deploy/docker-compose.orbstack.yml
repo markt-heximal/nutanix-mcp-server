@@ -39,6 +39,7 @@ services:
       MGMT_USERS_FILE: /run/secrets/users.json
     volumes:
       - ./secrets/users.json:/run/secrets/users.json:ro
+      - ./secrets/google_users.json:/run/secrets/google_users.json:ro   # Google sign-in allow list {email: role}
     labels:
       # OrbStack serves the container at https://<this domain> with a trusted cert.
       dev.orbstack.domains: "${ORB_DOMAIN:-nutanix-api.orb.local}"

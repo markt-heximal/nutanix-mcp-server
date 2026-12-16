@@ -10,6 +10,9 @@
 # The globs above already cover .facade.env, .management.env and *.local.env.
 # users.json holds management-API credentials and matches none of them.
 users.json
+# Google sign-in allow list and anything else under deploy/secrets
+google_users.json
+deploy/secrets/
 
 .venv/
 venv/

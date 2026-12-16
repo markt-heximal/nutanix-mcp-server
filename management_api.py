@@ -179,6 +179,94 @@ def _load_users() -> dict[str, dict[str, str]]:
 
 _USERS = _load_users()
 
+
+# ── Google sign-in through Lovable Cloud (optional, fail closed) ──────────────
+# The console signs users in with Google via Lovable Cloud and posts that
+# session's access token to POST /api/auth/google. We verify it against Lovable
+# Cloud's published signing keys and map the verified email to a role from
+# MGMT_GOOGLE_USERS_FILE ({"person@example.com": "admin"}). With either setting
+# missing, the route answers 503 and nothing else changes.
+_LOVABLE_AUTH_URL = os.environ.get("MGMT_LOVABLE_AUTH_URL", "").strip().rstrip("/")
+_LOVABLE_AUTH_ISSUERS = [
+    i.strip().rstrip("/")
+    for i in os.environ.get("MGMT_LOVABLE_AUTH_ISSUERS", "").split(",")
+    if i.strip()
+] or ([f"{_LOVABLE_AUTH_URL}/auth/v1"] if _LOVABLE_AUTH_URL else [])
+
+
+def _load_google_users() -> dict[str, str]:
+    """Load {email: role} from MGMT_GOOGLE_USERS_FILE; empty when unset."""
+    path = os.environ.get("MGMT_GOOGLE_USERS_FILE")
+    if not path:
+        return {}
+    with open(path, encoding="utf-8") as fh:
+        try:
+            raw = json.load(fh)
+        except json.JSONDecodeError as e:
+            raise RuntimeError(f"MGMT_GOOGLE_USERS_FILE is not valid JSON: {e}") from e
+    if not isinstance(raw, dict):
+        raise RuntimeError("MGMT_GOOGLE_USERS_FILE must be a JSON object of email -> role.")
+    users: dict[str, str] = {}
+    for email, role in raw.items():
+        if role not in ROLE_RANK:
+            raise RuntimeError(
+                f"Google user '{email}' has unknown role '{role}'. "
+                f"Valid roles: {', '.join(ROLE_RANK)}."
+            )
+        users[email.strip().lower()] = role
+    return users
+
+
+_GOOGLE_USERS = _load_google_users()
+
+# Lovable Cloud's edge refuses Python's default User-Agent, so send our own.
+_LOVABLE_JWKS = (
+    jwt.PyJWKClient(
+        f"{_LOVABLE_AUTH_URL}/auth/v1/.well-known/jwks.json",
+        cache_keys=True,
+        lifespan=3600,
+        headers={"User-Agent": "nutanix-mgmt-api/1.0"},
+        timeout=10,
+    )
+    if _LOVABLE_AUTH_URL
+    else None
+)
+
+
+def _verify_google_session(token: str) -> str:
+    """Return the verified, lowercased email of a Lovable Cloud Google session.
+
+    Raises HTTPException 401 for a bad or expired token and 403 for a session
+    that is not a Google sign-in.
+    """
+    assert _LOVABLE_JWKS is not None
+    try:
+        key = _LOVABLE_JWKS.get_signing_key_from_jwt(token)
+        claims = jwt.decode(
+            token,
+            key.key,
+            algorithms=["ES256", "RS256"],
+            audience="authenticated",
+            issuer=_LOVABLE_AUTH_ISSUERS,
+            options={"require": ["exp", "aud", "iss", "sub"]},
+        )
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Google session expired. Sign in again.")
+    except jwt.PyJWKClientConnectionError:
+        logger.error("Could not fetch Lovable Cloud signing keys")
+        raise HTTPException(status_code=503, detail="Sign-in service unreachable. Try again.")
+    except (jwt.InvalidTokenError, jwt.PyJWKClientError):
+        raise HTTPException(status_code=401, detail="Invalid Google session.")
+    app_meta = claims.get("app_metadata") or {}
+    providers = app_meta.get("providers") or [app_meta.get("provider")]
+    if claims.get("is_anonymous") or "google" not in providers:
+        raise HTTPException(status_code=403, detail="Only Google sign-in is accepted.")
+    email = str(claims.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(status_code=403, detail="Google account has no email address.")
+    return email
+
+
 _CORS_ORIGINS = [
     o.strip() for o in os.environ.get("MGMT_CORS_ORIGINS", "").split(",") if o.strip()
 ]
@@ -299,6 +387,10 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class GoogleLoginRequest(BaseModel):
+    id_token: str
+
+
 class ToolCall(BaseModel):
     arguments: dict[str, Any] = {}
     confirm: bool = False
@@ -329,6 +421,33 @@ async def login(body: LoginRequest) -> dict[str, Any]:
         "expires_in": ttl,
         "username": body.username,
         "role": rec["role"],
+    }
+
+
+@app.post("/api/auth/google")
+def login_google(body: GoogleLoginRequest) -> dict[str, Any]:
+    """Exchange a Lovable Cloud Google session for this API's own JWT.
+
+    A plain ``def`` on purpose: fetching signing keys is blocking I/O, so
+    FastAPI runs it in its thread pool instead of on the event loop.
+    """
+    if _LOVABLE_JWKS is None or not _GOOGLE_USERS:
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured.")
+    email = _verify_google_session(body.id_token)
+    role = _GOOGLE_USERS.get(email)
+    if role is None:
+        logger.warning("Google sign-in refused for email=%r (not on the allow list)", email)
+        raise HTTPException(
+            status_code=403, detail="This Google account is not allowed to use the console."
+        )
+    token, ttl = _issue_token(email, role)
+    logger.info("Google login ok user=%s role=%s", email, role)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": ttl,
+        "username": email,
+        "role": role,
     }
 
 
