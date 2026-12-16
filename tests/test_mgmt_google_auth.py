@@ -24,6 +24,10 @@ def api(tmp_path_factory):
     users_file = tmp_path_factory.mktemp("g") / "google_users.json"
     users_file.write_text(json.dumps({"Boss@Example.com": "admin", "viewer@example.com": "viewer"}))
     mp = pytest.MonkeyPatch()
+    # Placeholder Nutanix connection so the module imports without a real .env (CI).
+    mp.setenv("NUTANIX_HOST", "prism.example.test")
+    mp.setenv("NUTANIX_USERNAME", "test")
+    mp.setenv("NUTANIX_PASSWORD", "test")
     mp.setenv("MGMT_JWT_SECRET", "test-secret-" + "x" * 32)
     local_users = users_file.with_name("users.json")
     local_users.write_text(json.dumps({"local": {"password_hash": "pbkdf2_sha256$1$00$00", "role": "viewer"}}))
