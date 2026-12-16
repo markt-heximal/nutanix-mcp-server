@@ -124,6 +124,7 @@ generic instructions above.
 | Published via | the shared `v0-gateway` Caddy on `/ntx/*` — see [GATEWAY.md](GATEWAY.md) |
 | Env | `.env` (`NUTANIX_*`) + `.management.env` (`MGMT_*`), both gitignored |
 | Users | `deploy/secrets/users.json`, mounted at `/run/secrets/users.json` |
+| Google sign-in | `deploy/secrets/google_users.json` (`{email: role}`), mounted at `/run/secrets/google_users.json`; `MGMT_LOVABLE_AUTH_*` in `.management.env`. Serves `POST /api/auth/google` for the PrismVision console. Lovable Cloud tokens carry the `*.supabase.co/auth/v1` issuer, not the `lovable.cloud` address — list both in `MGMT_LOVABLE_AUTH_ISSUERS`. |
 
 The launchd unit in `deploy/` is an **alternative** to this, not a description of
 it. Do not load both — they would contend for `127.0.0.1:9780`.
